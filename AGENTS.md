@@ -10,7 +10,7 @@ A pair of One Piece "Den Den Mushi" snail phones that talk directly to each othe
 - **Top piece** (lifts off like a handset): ICS-43434 I2S mic, top speaker, magnet that trips the reed switch.
 - **Base-to-top cable:** ~1–2 ft, 8-conductor coiled cord. 7 wires used: mic VCC, GND, BCLK, WS, DOUT + speaker +/− (amp stays in the base). Use twisted pairs for I2S lines.
 
-**Pin map** (same on every snail; I2S pins chosen, not yet wired):
+**Pin map** (same on every snail; I2S pins wired and verified on Snail A):
 
 | GPIO | Use |
 |---|---|
@@ -89,8 +89,8 @@ Step 6 (ESP-NOW) is being done before 3–5 because the mic/amp headers still ne
 
 1. Toolchain check: build/flash/monitor hello world (`"Snail alive, count = N"`). ✅
 2. GPIO: reed switch + PTT button. ✅
-3. I2S mic capture (ICS-43434). Driver in `audio.c`; test modes 2 (mic meter) and 3 (loopback) via `AUDIO_TEST` in `main.c`. Awaiting hardware test.
-4. I2S speaker output (MAX98357A). Driver in `audio.c`; test mode 1 (beep) via `AUDIO_TEST` in `main.c`. Awaiting hardware test.
+3. I2S mic capture (ICS-43434). Driver in `audio.c`; test modes 2 (mic meter) and 3 (loopback) via `AUDIO_TEST` in `main.c`. Verified on hardware on Snail A via `AUDIO_TEST 3` (loopback with ring/pick-up); Snail B still being wired.
+4. I2S speaker output (MAX98357A). Driver in `audio.c`; test mode 1 (beep) via `AUDIO_TEST` in `main.c`. Verified on hardware on Snail A via `AUDIO_TEST 3` (voice heard on the top speaker); Snail B still being wired.
 5. DFPlayer control over UART (ring, click). Playback verified on hardware (0001.mp3 via PTT, Snail A); real ring/click sound files still to add.
 6. ESP-NOW between two boards (control messages, then audio). Link verified on hardware: RING + pings work in both directions (Snail A ↔ B) through several interior walls. Control messages done (RING / ANSWER / HANGUP / BUSY / TALK_START / TALK_STOP); audio still to do.
 7. Full call state machine (idle / calling / ringing / connected / hang-up). Implemented in `call.c` and verified on hardware with two boards (ring, answer, talk, hang up, timeout, auto-answer, simultaneous call), using jumper wires on IO33 as the hook.
