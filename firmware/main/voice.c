@@ -182,7 +182,10 @@ static void play_task(void *arg)
 
         if (!playing) {
             if (uxQueueMessagesWaiting(rx_queue) < PREBUFFER_PKTS) {
-                vTaskDelay(pdMS_TO_TICKS(5));
+                // The FreeRTOS tick is 10 ms (CONFIG_FREERTOS_HZ=100), so anything
+                // under 10 ms rounds down to 0 ticks: the task would never sleep, hog
+                // the CPU, and trip the watchdog. 10 ms is the shortest real wait.
+                vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
             }
             playing = true;
