@@ -25,7 +25,8 @@ static const call_io_t *io;
 static int self, count;
 static call_state_t state = CALL_IDLE;
 static int peer = -1;              // active peer (CONNECTED) or caller (RINGING)
-static bool lifted, talking;
+static bool lifted, talking;      // talking = our PTT held while CONNECTED
+static bool peer_talking;          // peer sent TALK_START (cleared by TALK_STOP)
 static uint32_t now_ms;            // time since boot, advanced by call_tick()
 static uint32_t state_ms;          // when we entered the current state
 static uint32_t ring_ms;           // CALLING: last RING sent; RINGING: last RING heard
@@ -44,6 +45,7 @@ static void go(call_state_t s, const char *note, int who)
     state = s;
     state_ms = now_ms;
     talking = false;
+    peer_talking = false;
     if (s == CALL_IDLE) peer = -1;
     if (s == CALL_CONNECTED) {
         // Every way into CONNECTED passes through here, so the keep-alive timers start fresh.
@@ -119,12 +121,12 @@ void call_ptt(bool pressed)
             printf("Talking...\n");
             io->send(peer, MSG_TALK_START);
             talking = true;
-            // TODO(step 3/6): start streaming mic -> I2S -> ESP-NOW audio packets to 'peer' here.
+            // voice.c sees call_is_talking() and starts streaming the mic to 'peer'.
         } else if (talking) {
             printf("Listening...\n");
             io->send(peer, MSG_TALK_STOP);
             talking = false;
-            // TODO: stop the mic stream here.
+            // voice.c sees call_is_talking() go false and stops streaming.
         }
         break;
     case CALL_CALLING:
@@ -193,10 +195,16 @@ void call_msg(int from, msg_type_t type)
         if (state == CALL_CALLING) printf("%s is busy\n", io->name(from));
         break;
     case MSG_TALK_START:
-        if (state == CALL_CONNECTED && from == peer) printf("%s is talking\n", io->name(from));
+        if (state == CALL_CONNECTED && from == peer) {
+            printf("%s is talking\n", io->name(from));
+            peer_talking = true;
+        }
         break;
     case MSG_TALK_STOP:
-        if (state == CALL_CONNECTED && from == peer) printf("%s stopped\n", io->name(from));
+        if (state == CALL_CONNECTED && from == peer) {
+            printf("%s stopped\n", io->name(from));
+            peer_talking = false;
+        }
         break;
     case MSG_ALIVE:
         break;   // nothing to do: last_heard_ms was already updated above
@@ -239,4 +247,17 @@ void call_tick(int ms)
             alive_ms = now_ms;
         }
     }
+}
+
+call_state_t call_get_state(void) { return state; }
+int call_get_peer(void) { return peer; }
+bool call_is_talking(void) { return state == CALL_CONNECTED && talking; }
+bool call_peer_is_talking(void) { return state == CALL_CONNECTED && peer_talking; }
+
+// Runs in the WiFi task, not the main loop. Race (harmless): if the main loop hangs up
+// at the same moment, we may refresh last_heard_ms of a call that just ended; go() resets
+// it on the next connect anyway.
+void call_audio_heard(int from)
+{
+    if (state == CALL_CONNECTED && from == peer) last_heard_ms = now_ms;
 }

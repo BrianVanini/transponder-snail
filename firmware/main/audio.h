@@ -7,7 +7,7 @@
 // I2S audio: ICS-43434 mic on I2S0 (input) and MAX98357A amp on I2S1 (output).
 // Pins and wiring: docs/breadboard-setup.md section 8.
 // Both sides use 16-bit signed mono samples at AUDIO_SAMPLE_RATE. The voice
-// streaming code will reuse these functions later.
+// streaming code (voice.c) uses these functions too.
 
 #define AUDIO_SAMPLE_RATE    16000   // Hz. Must stay in the mic's 6.25-18.75 kHz low-power range.
 #define AUDIO_DEFAULT_VOLUME 25      // %, software volume for the amp (protects the small speaker)

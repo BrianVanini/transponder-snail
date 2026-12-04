@@ -1,6 +1,6 @@
 # Testing the Call State Machine (two boards)
 
-How to check the call logic in `firmware/main/call.c` with Snail A and Snail B on the breadboard. There's no voice audio yet: "talking" only prints messages. Each test below says what to do and which lines each board should print.
+How to check the call logic in `firmware/main/call.c` with Snail A and Snail B on the breadboard. These tests only check the messages; to test actual voice while talking, see `testing-voice-call.md`. Each test below says what to do and which lines each board should print.
 
 ## 1. Setup
 

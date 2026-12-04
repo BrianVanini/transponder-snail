@@ -16,6 +16,7 @@
 #include "dfplayer.h"
 #include "call.h"
 #include "audio.h"
+#include "voice.h"
 
 // Wiring: inputs, ESP-NOW radio and DFPlayer feed events into the call state machine (call.c).
 #define PTT_GPIO      GPIO_NUM_32
@@ -30,6 +31,8 @@
 #define DFP_TX_GPIO   GPIO_NUM_17   // -> 1k resistor -> DFPlayer RX
 #define DFP_RX_GPIO   GPIO_NUM_16   // <- DFPlayer TX
 #define DFP_VOLUME    30            // 0-30
+#define CALL_VOLUME   80            // amp (top speaker) volume during calls, 0-100 (%).
+                                    // 80 is the level verified on hardware in AUDIO_TEST 3.
 
 // Hardware test modes for the I2S mic and amp (docs/testing-mic-and-amp.md).
 // When not 0, the board runs ONLY the test below: no radio, no call logic
@@ -88,6 +91,13 @@ static int snail_index(const uint8_t *mac)
 // Runs in the WiFi task: copy what we need and get out.
 static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
+    if (len < 1) return;
+    // Voice packets (80 a second) skip the queue below and the call logic entirely:
+    // voice.c checks them and queues the samples for the speaker.
+    if (data[0] == MSG_AUDIO) {
+        voice_on_packet(snail_index(info->src_addr), data, len);
+        return;
+    }
     if (len < (int)sizeof(snail_msg_t)) return;
     const snail_msg_t *msg = (const snail_msg_t *)data;
     rx_event_t ev = { .type = msg->type, .from = snail_index(info->src_addr), .rssi = info->rx_ctrl->rssi };
@@ -103,9 +113,16 @@ static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int le
 // Only failures are printed. Successful sends stay quiet, otherwise the keep-alive
 // (MSG_ALIVE every second while connected) would flood the log with "delivered" lines.
 // For range checks, look at the "ping from X, RSSI ..." lines on the receiving board.
+// While we are talking, failures are only counted (in the "audio:" stats line), since
+// we send 80 voice packets a second. This callback can't tell packet types apart, so a
+// failed control message during talking is counted there too.
 static void on_send(const esp_now_send_info_t *info, esp_now_send_status_t status)
 {
     if (status == ESP_NOW_SEND_SUCCESS) return;
+    if (call_is_talking()) {
+        voice_count_send_fail();
+        return;
+    }
     int i = snail_index(info->des_addr);
     printf("  -> %s: FAILED\n", i >= 0 ? SNAILS[i].name : "?");
 }
@@ -116,6 +133,12 @@ static void send_msg(int peer, msg_type_t type)
     strncpy(msg.name, SNAILS[self_idx].name, NAME_LEN - 1);
     esp_err_t err = esp_now_send(SNAILS[peer].mac, (const uint8_t *)&msg, sizeof(msg));
     if (err != ESP_OK) printf("esp_now_send to %s: %s\n", SNAILS[peer].name, esp_err_to_name(err));
+}
+
+// Raw send for voice.c (audio packets). Returns at once; the result comes in on_send.
+static esp_err_t send_raw(int peer, const void *data, size_t len)
+{
+    return esp_now_send(SNAILS[peer].mac, (const uint8_t *)data, len);
 }
 
 static void radio_init(void)
@@ -413,6 +436,13 @@ void app_main(void)
     radio_init();
     dfplayer_init(DFP_UART, DFP_TX_GPIO, DFP_RX_GPIO);
     dfplayer_set_volume(DFP_VOLUME);
+
+    // Voice: mic (I2S0) + amp (I2S1), then the voice tasks (voice.c).
+    // No pin clashes: DFPlayer is on UART2 (IO16/17), I2S on IO18/19/21/25/26/35.
+    audio_amp_init();
+    audio_amp_set_volume(CALL_VOLUME);
+    audio_mic_init();
+    voice_init(send_raw);
 
     inputs_init();
 
