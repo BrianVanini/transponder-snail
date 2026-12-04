@@ -31,7 +31,7 @@
 #define DFP_TX_GPIO   GPIO_NUM_17   // -> 1k resistor -> DFPlayer RX
 #define DFP_RX_GPIO   GPIO_NUM_16   // <- DFPlayer TX
 #define DFP_VOLUME    30            // 0-30
-#define CALL_VOLUME   80            // amp (top speaker) volume during calls, 0-100 (%).
+#define CALL_VOLUME   100            // amp (top speaker) volume during calls, 0-100 (%).
                                     // 80 is the level verified on hardware in AUDIO_TEST 3.
 
 // Hardware test modes for the I2S mic and amp (docs/testing-mic-and-amp.md).
