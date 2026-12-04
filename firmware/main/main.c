@@ -32,11 +32,15 @@
 #define DFP_VOLUME    30            // 0-30
 
 // Hardware test modes for the I2S mic and amp (docs/testing-mic-and-amp.md).
-// When not 0, the board runs ONLY the test below: no radio, no call logic, no DFPlayer.
+// When not 0, the board runs ONLY the test below: no radio, no call logic
+// (and no DFPlayer, except in mode 3).
 //   0 = normal snail firmware (default).
 //   1 = BEEP: hold PTT to play a 1 kHz tone through the amp + top speaker.
 //   2 = MIC METER: prints the mic level 5 times a second, plus wiring hints.
-//   3 = LOOPBACK: hold PTT to hear the mic live through the speaker.
+//   3 = LOOPBACK, acting like answering a phone: while PTT is up, the DFPlayer rings
+//       (mp3/0001.mp3, base speaker) on repeat. Hold PTT = pick up: ring stops, click
+//       (mp3/0002.mp3), and you hear the mic live through the top speaker.
+//       Release PTT = hang up: loopback stops, ring starts again.
 //       Expect a squeal (feedback) if the speaker points at the mic or the volume is high.
 //       Keep them apart; set the volume with TEST_VOLUME.
 #define AUDIO_TEST    0
@@ -303,14 +307,50 @@ static void test_mic_meter(void)
     }
 }
 
-// Mode 3: mic -> amp while PTT is held. Mic reads and amp writes both run at the
-// sample rate, so each loop pass takes ~10 ms.
+// Mode 3: acts like answering a phone. PTT up = DFPlayer rings on repeat (base speaker).
+// PTT held = picked up: ring stops, click plays, mic -> amp (top speaker).
+// Mic reads and amp writes both run at the sample rate, so each loop pass takes ~10 ms.
+#define TEST_RING_TRACK      1       // mp3/0001.mp3 "puru puru" (same as RING_TRACK in call.c)
+#define TEST_CLICK_TRACK     2       // mp3/0002.mp3 pick-up click (same as CLICK_TRACK in call.c)
+#define TEST_RING_REPLAY_MS  8000    // replay the ring if the DFPlayer never says "done"
+#define TEST_DONE_GUARD_MS   500     // ignore "done" frames right after a play
+
 static void test_loopback(debounced_t *ptt)
 {
     static int16_t block[TEST_BLOCK];
-    printf("Hold PTT to hear the mic. Squeal = feedback: move the speaker away, lower TEST_VOLUME.\n");
+    uint32_t now_ms = 0, play_ms = 0;   // play_ms = when the ring was last started
+    bool seen_done = false;             // true once the DFPlayer has reported a finished track
+
+    printf("PTT up = ringing (base speaker). Hold PTT = pick up and hear the mic (top speaker).\n");
+    printf("Squeal = feedback: move the speaker away, lower TEST_VOLUME.\n");
+    if (ptt->stable == 1) {
+        play_track(TEST_RING_TRACK);
+        play_ms = now_ms;
+    }
     while (1) {
-        if (debounce_update(ptt)) printf(ptt->stable == 0 ? "Loopback on\n" : "Loopback off\n");
+        if (debounce_update(ptt)) {
+            if (ptt->stable == 0) {
+                printf("Picked up: loopback on\n");
+                stop_track();
+                play_track(TEST_CLICK_TRACK);
+            } else {
+                printf("Hung up: ringing\n");
+                play_track(TEST_RING_TRACK);
+                play_ms = now_ms;
+            }
+        }
+
+        bool done = dfplayer_poll();
+        if (done) seen_done = true;
+        if (ptt->stable == 1) {
+            bool replay = done ? now_ms - play_ms >= TEST_DONE_GUARD_MS
+                               : !seen_done && now_ms - play_ms >= TEST_RING_REPLAY_MS;
+            if (replay) {
+                play_track(TEST_RING_TRACK);
+                play_ms = now_ms;
+            }
+        }
+
         if (ptt->stable == 0) {
             size_t n = audio_mic_read(block, TEST_BLOCK);
             audio_amp_write(block, n);
@@ -318,6 +358,7 @@ static void test_loopback(debounced_t *ptt)
         } else {
             vTaskDelay(pdMS_TO_TICKS(POLL_MS));
         }
+        now_ms += POLL_MS;   // each pass takes ~10 ms either way
     }
 }
 
@@ -333,6 +374,10 @@ static void audio_test(void)
         audio_amp_set_volume(TEST_VOLUME);
     }
     if (AUDIO_TEST == 2 || AUDIO_TEST == 3) audio_mic_init();
+    if (AUDIO_TEST == 3) {
+        dfplayer_init(DFP_UART, DFP_TX_GPIO, DFP_RX_GPIO);   // ring + click on the base speaker
+        dfplayer_set_volume(DFP_VOLUME);
+    }
 
     if (AUDIO_TEST == 1) test_beep(&ptt);
     if (AUDIO_TEST == 2) test_mic_meter();

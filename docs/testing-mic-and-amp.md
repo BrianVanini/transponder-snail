@@ -12,14 +12,14 @@ The code is in `firmware/main/audio.c` (the drivers) and the bottom of `firmware
    ```
 2. Change `0` to the mode you want (table below), save.
 3. Build, flash and monitor as usual (VS Code: the flame "Build, Flash and Monitor" button, or `idf.py -p /dev/cu.usbserial-XXXX flash monitor`).
-4. **When you're done, set it back to `0`** and flash again. While a test mode is on, the board is *not* a snail: no radio, no calls, no DFPlayer.
+4. **When you're done, set it back to `0`** and flash again. While a test mode is on, the board is *not* a snail: no radio, no calls (and no DFPlayer, except in mode 3).
 
 | Mode | Name | Needs | What you do |
 |---|---|---|---|
 | 0 | normal | — | normal snail firmware |
 | 1 | BEEP | amp + top speaker, PTT | hold PTT → 1 kHz tone |
 | 2 | MIC METER | mic | talk/tap near the mic, watch the numbers |
-| 3 | LOOPBACK | mic + amp + speaker, PTT | hold PTT → hear yourself |
+| 3 | LOOPBACK (phone) | mic + amp + top speaker, PTT, DFPlayer + SD + base speaker | rings while PTT is up; hold PTT → pick up, hear yourself |
 
 Volume: `TEST_VOLUME` in `main.c` (0–100 %, default 25). Start low. The top speaker is small.
 
@@ -66,9 +66,15 @@ Hints printed at the end of the line:
 
 If the numbers never drop near 0 even in a quiet room, or they're stuck at `32767`, the data is probably misaligned. Note it and tell the firmware side; `MIC_GAIN_SHIFT` in `audio.c` sets how much the mic is boosted (each +1 = twice as loud).
 
-## Mode 3: LOOPBACK
+## Mode 3: LOOPBACK (acts like answering a phone)
 
-Hold PTT and talk: you hear yourself through the top speaker, with a tiny delay. Release: silence.
+The PTT button plays the part of the handset:
+
+- **PTT up (idle):** the base speaker plays the ring ("puru puru", `mp3/0001.mp3`) over and over, like an incoming call.
+- **Hold PTT (picked up):** the monitor prints `Picked up: loopback on`, the ring stops, the click (`mp3/0002.mp3`) plays, and when you talk you hear yourself through the **top speaker** with a tiny delay.
+- **Release PTT (hung up):** the monitor prints `Hung up: ringing`, the loopback stops and the ring starts again.
+
+The ring and click come from the **DFPlayer and the base speaker**; your voice comes from the **MAX98357A amp and the top speaker**. So this mode needs the DFPlayer wired as in normal mode (IO17 → 1kΩ → DFPlayer RX, IO16 ← DFPlayer TX, 5V, GND, base speaker) and the microSD card with `mp3/0001.mp3` (ring) and `mp3/0002.mp3` (click). If the click file is missing, the DFPlayer just reports `0x40` (track not found) and the loopback still works. Without a DFPlayer, there is no ring, but holding PTT still runs the loopback.
 
 > ⚠️ **Feedback squeal.** If the speaker can "hear itself" through the mic, it builds into a loud squeal. Point the speaker away from the mic, keep them at least a hand apart, and keep `TEST_VOLUME` low. Release PTT to stop it at once.
 
