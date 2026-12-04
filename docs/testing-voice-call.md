@@ -24,7 +24,7 @@ It's half-duplex like a walkie-talkie: only one side talks at a time. If both ho
 While someone is talking, **each board prints one line per second**:
 
 ```
-audio: sent 80 (failed 0) recv 0 lost 0 underruns 0
+audio: sent 80 (failed 0) recv 0 played 0 lost 0 underruns 0 | peak sent 1234 played 0
 ```
 
 | Field | Meaning | Good value |
@@ -32,10 +32,15 @@ audio: sent 80 (failed 0) recv 0 lost 0 underruns 0
 | `sent` | voice packets we sent this second (talker) | ~80 |
 | `failed` | packets the radio could not deliver (no ACK from the peer, or send queue full) | 0, a few is OK |
 | `recv` | voice packets we received this second (listener) | ~80 |
+| `played` | voice packets actually written to the amp this second (listener) | ~80, same as `recv` |
 | `lost` | packets missing in the sequence numbers (never arrived, or arrived while the buffer was full) | 0, a few is OK |
 | `underruns` | times the speaker ran out of audio while the peer was still talking (you hear a gap) | 0 |
+| `peak sent` | loudest sample we sent this second (talker), out of 32767 | quiet room: under ~200; talking: thousands |
+| `peak played` | loudest received sample written to the amp this second (listener), out of 32767 | same as the talker's `peak sent` |
 
-So the talker shows `sent 80 ... recv 0` and the listener shows `sent 0 ... recv 80`. One packet = 100 samples = 12.5 ms of voice, so 80 packets = 1 second.
+The peaks tell you **where silence comes from**: `peak sent` near 0 while you talk = the mic gives silence (check mic wiring, run `AUDIO_TEST 2`). `played` > 0 with a high `peak played` but nothing heard = the problem is on the amp/speaker side (amp wiring, top speaker, run `AUDIO_TEST 1`).
+
+So the talker shows `sent 80 ... recv 0` and the listener shows `sent 0 ... recv 80 played 80`. One packet = 100 samples = 12.5 ms of voice, so 80 packets = 1 second.
 
 ## 4. Troubleshooting
 

@@ -49,6 +49,13 @@ static volatile uint32_t st_fail_cb;     // WiFi task (on_send said FAILED)
 static volatile uint32_t st_recv;        // WiFi task
 static volatile uint32_t st_lost;        // WiFi task (sequence gaps + queue full)
 static volatile uint32_t st_underruns;   // play task
+static volatile uint32_t st_played;      // play task (packets written to the amp)
+// Peak levels: the loudest |sample| (0..32768) in this stats period. Unlike the
+// counters above, print_stats resets these to 0 each second. st_peak_sent is written
+// by the mic task, so that reset can race with it and lose one update: fine for a
+// diagnostic. (st_peak_played is written and reset in the play task, so no race.)
+static volatile uint32_t st_peak_sent;   // mic task (8 kHz samples actually sent)
+static volatile uint32_t st_peak_played; // play task (raw received samples sent to the amp)
 
 // Receive side, only touched in the WiFi task.
 static bool have_seq;
@@ -121,8 +128,18 @@ static void mic_task(void *arg)
                 pkt.seq = seq++;
                 // esp_now_send only queues the packet; it does not wait for the radio.
                 // The result arrives later in on_send (main.c).
-                if (send_fn(peer, &pkt, sizeof(pkt)) == ESP_OK) st_sent++;
-                else st_fail_send++;
+                if (send_fn(peer, &pkt, sizeof(pkt)) == ESP_OK) {
+                    st_sent++;
+                    uint32_t peak = st_peak_sent;
+                    for (int k = 0; k < VOICE_PKT_SAMPLES; k++) {
+                        int32_t v = pkt.samples[k];
+                        uint32_t a = (uint32_t)(v < 0 ? -v : v);
+                        if (a > peak) peak = a;
+                    }
+                    st_peak_sent = peak;
+                } else {
+                    st_fail_send++;
+                }
                 fill = 0;
             }
         }
@@ -140,20 +157,29 @@ static void flush_rx(void)
 
 static void print_stats(void)
 {
-    static uint32_t last_sent, last_fail, last_recv, last_lost, last_under;
+    static uint32_t last_sent, last_fail, last_recv, last_lost, last_under, last_played;
     uint32_t sent = st_sent, fail = st_fail_send + st_fail_cb;
-    uint32_t recv = st_recv, lost = st_lost, under = st_underruns;
+    uint32_t recv = st_recv, lost = st_lost, under = st_underruns, played = st_played;
 
     uint32_t d_sent = sent - last_sent, d_fail = fail - last_fail, d_recv = recv - last_recv;
     uint32_t d_lost = lost - last_lost, d_under = under - last_under;
+    uint32_t d_played = played - last_played;
     last_sent = sent; last_fail = fail; last_recv = recv; last_lost = lost; last_under = under;
+    last_played = played;
+
+    // Read and reset the peaks for the next period (racy for st_peak_sent, see above).
+    uint32_t peak_sent = st_peak_sent, peak_played = st_peak_played;
+    st_peak_sent = 0;
+    st_peak_played = 0;
 
     // Only while someone is talking (or packets still moved this second).
     bool active = call_is_talking() || call_peer_is_talking() || d_sent || d_recv || d_fail;
     if (!active) return;
-    printf("audio: sent %lu (failed %lu) recv %lu lost %lu underruns %lu\n",
+    printf("audio: sent %lu (failed %lu) recv %lu played %lu lost %lu underruns %lu"
+           " | peak sent %lu played %lu\n",
            (unsigned long)d_sent, (unsigned long)d_fail, (unsigned long)d_recv,
-           (unsigned long)d_lost, (unsigned long)d_under);
+           (unsigned long)d_played, (unsigned long)d_lost, (unsigned long)d_under,
+           (unsigned long)peak_sent, (unsigned long)peak_played);
 }
 
 static void play_task(void *arg)
@@ -211,6 +237,16 @@ static void play_task(void *arg)
         // Blocks only once the I2S DMA buffers (~90 ms) are full, which paces us
         // at exactly the speaker's 16 kHz.
         audio_amp_write(out, VOICE_PKT_SAMPLES * 2);
+
+        // Stats: packets played and their peak level (raw received samples).
+        st_played++;
+        uint32_t peak = st_peak_played;
+        for (int i = 0; i < VOICE_PKT_SAMPLES; i++) {
+            int32_t v = in[i];
+            uint32_t a = (uint32_t)(v < 0 ? -v : v);
+            if (a > peak) peak = a;
+        }
+        st_peak_played = peak;
     }
 }
 
