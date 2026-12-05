@@ -12,6 +12,7 @@
 #define DONE_GUARD_MS        500     // ignore duplicate "done" frames right after a play
 #define ALIVE_SEND_MS        1000    // while connected, send MSG_ALIVE to the peer this often
 #define ALIVE_TIMEOUT_MS     5000    // hang up if nothing heard from the peer for this long
+#define RING_GAP_MS          1000    // pause between ring repeats, once dfplayer reports "done"
                                      // (e.g. the other snail lost power mid-call)
 
 // Open design question, decided here: a RING arrives while our top is already lifted.
@@ -34,6 +35,8 @@ static uint32_t play_ms;           // last time the ring sound was (re)started
 static bool dfp_seen_done;         // DFPlayer has reported a finished track at least once
 static uint32_t alive_ms;          // CONNECTED: last MSG_ALIVE sent
 static uint32_t last_heard_ms;     // CONNECTED: last message of any kind from 'peer'
+static uint32_t done_ms;           // RINGING: when the last ring playback finished
+static bool replay_pending;        // RINGING: waiting out RING_GAP_MS before replaying
 
 // Print "[call] OLD -> NEW (note name)" and switch state.
 static void go(call_state_t s, const char *note, int who)
@@ -46,6 +49,7 @@ static void go(call_state_t s, const char *note, int who)
     state_ms = now_ms;
     talking = false;
     peer_talking = false;
+    replay_pending = false;
     if (s == CALL_IDLE) peer = -1;
     if (s == CALL_CONNECTED) {
         // Every way into CONNECTED passes through here, so the keep-alive timers start fresh.
@@ -92,9 +96,12 @@ void call_hook(bool is_lifted)
         answer(peer, "answered");
     } else if (state == CALL_CALLING && !lifted) {
         send_all_except(-1, MSG_HANGUP);
+        io->stop();
+        io->play(CLICK_TRACK); 
         go(CALL_IDLE, "hung up", -1);
     } else if (state == CALL_CONNECTED && !lifted) {
         io->send(peer, MSG_HANGUP);
+        io->play(CLICK_TRACK); 
         go(CALL_IDLE, "hung up", -1);
     }
     // IDLE: lifting the top alone does nothing.
@@ -111,6 +118,7 @@ void call_ptt(bool pressed)
         }
         send_all_except(-1, MSG_RING);
         ring_ms = now_ms;
+        ring_start();  
         go(CALL_CALLING, "ringing everyone", -1);
         break;
     case CALL_RINGING:
@@ -185,9 +193,11 @@ void call_msg(int from, msg_type_t type)
     case MSG_HANGUP:
         if (state == CALL_RINGING && from == peer) {
             io->stop();
+            io->play(CLICK_TRACK);
             go(CALL_IDLE, "hung up by", from);
         } else if (state == CALL_CONNECTED && from == peer) {
             printf("Other side hung up\n");
+            io->play(CLICK_TRACK); 
             go(CALL_IDLE, "hung up by", from);
         }
         break;
@@ -216,7 +226,10 @@ void call_msg(int from, msg_type_t type)
 void call_track_done(void)
 {
     dfp_seen_done = true;
-    if (state == CALL_RINGING && now_ms - play_ms >= DONE_GUARD_MS) ring_start();
+    if ((state == CALL_RINGING || state == CALL_CALLING) && now_ms - play_ms >= DONE_GUARD_MS) {
+        done_ms = now_ms;
+        replay_pending = true;
+    }
 }
 
 void call_tick(int ms)
@@ -230,11 +243,19 @@ void call_tick(int ms)
         } else if (now_ms - ring_ms >= RING_RESEND_MS) {
             send_all_except(-1, MSG_RING);
             ring_ms = now_ms;
+        } else if (replay_pending && now_ms - done_ms >= RING_GAP_MS) {
+            replay_pending = false;
+            ring_start();
+        } else if (!dfp_seen_done && now_ms - play_ms >= RING_REPLAY_MS) {
+            ring_start();
         }
     } else if (state == CALL_RINGING) {
         if (now_ms - ring_ms >= RING_TIMEOUT_MS) {
             io->stop();
             go(CALL_IDLE, "caller gone", -1);
+        } else if (replay_pending && now_ms - done_ms >= RING_GAP_MS) {
+            replay_pending = false;
+            ring_start();
         } else if (!dfp_seen_done && now_ms - play_ms >= RING_REPLAY_MS) {
             ring_start();   // fallback for no DFPlayer (until the first "done" frame)
         }
